@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitoreo de Flota en Tiempo Real</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { margin: 0; padding: 20px; background-color: #f4f6f9; color: #333; }
+        
+        .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+        .header h1 { margin: 0; font-size: 24px; color: #1a2a3a; display: flex; align-items: center; gap: 10px; }
+        
+        .grid-container { display: grid; grid-template-columns: 1fr 400px; gap: 20px; }
+        @media (max-width: 992px) { .grid-container { grid-template-columns: 1fr; } }
+        
+        .card { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
+        .card h3 { margin-top: 0; font-size: 16px; color: #2c3e50; border-bottom: 2px solid #ecf0f1; padding-bottom: 8px; margin-bottom: 15px; }
+        
+        #map { height: 480px; width: 100%; border-radius: 6px; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+        th { background-color: #1a2a3a; color: white; padding: 10px; text-align: left; font-size: 13px; }
+        td { padding: 10px; border-bottom: 1px solid #eee; font-size: 13px; }
+        tr:hover { background-color: #f8f9fa; }
+        
+        .badge-unit { background: #3498db; color: white; padding: 3px 8px; border-radius: 4px; font-weight: bold; }
+        .btn { padding: 8px 14px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+        .btn-excel { background: #27ae60; color: white; }
+        .btn-print { background: #e74c3c; color: white; }
+        .btn-submit { background: #1a2a3a; color: white; }
+        
+        .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        select, button { padding: 8px 12px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; }
+
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white; padding: 0; }
+            .card { box-shadow: none; border: 1px solid #ddd; }
+        }
+    </style>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+    <div class="header">
+        <h1>🚚 Monitoreo de Flota en Tiempo Real</h1>
+        <div class="no-print" style="display: flex; gap: 10px;">
+            <button onclick="exportarAExcel()" class="btn btn-excel">📊 Exportar a Excel</button>
+            <button onclick="window.print()" class="btn btn-print">🖨️ Imprimir / PDF</button>
+        </div>
+    </div>
+
+    <div class="grid-container">
+        <!-- Mapa Principal -->
+        <div class="card">
+            <div id="map"></div>
+        </div>
+
+        <!-- Tabla Lateral: Estado y Kilometraje -->
+        <div>
+            <div class="card">
+                <h3>📊 Estado y Kilometraje Diario</h3>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Unidad</th>
+                            <th>Km Hoy</th>
+                            <th>Estado / Destino</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-estado">
+                        <tr><td colspan="3" style="text-align:center;">Cargando unidades...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Panel Manual no-print -->
+            <div class="card no-print">
+                <h3>📍 Registrar Ubicación Manual</h3>
+                <form id="form-gps" class="form-row">
+                    <select id="select-unidad">
+                        <option value="UNIDAD-01">UNIDAD-01</option>
+                        <option value="UNIDAD-02">UNIDAD-02</option>
+                        <option value="UNIDAD-03">UNIDAD-03</option>
+                        <option value="UNIDAD-04">UNIDAD-04</option>
+                    </select>
+                    
+                    <select id="select-punto">
+                        <option value="-12.046374,-77.042793">Punto A (Centro de Lima)</option>
+                        <option value="-12.065000,-77.038000">En Ruta (Av. Arequipa)</option>
+                        <option value="-12.089700,-77.033100">Punto B (San Isidro)</option>
+                    </select>
+                    
+                    <button type="submit" class="btn btn-submit">Registrar Paso</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabla Historial Completados -->
+    <div class="card" style="margin-top: 20px;">
+        <h3>📜 Historial de Recorridos Completados</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Unidad</th>
+                    <th>Origen</th>
+                    <th>Destino</th>
+                    <th>Hora Salida</th>
+                    <th>Hora Llegada</th>
+                    <th>Tiempo Tramo</th>
+                </tr>
+            </thead>
+            <tbody id="tabla-historial">
+                <tr><td colspan="7" style="text-align:center;">No hay recorridos completados aún</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Inicializar mapa en Lima
+        var map = L.map('map').setView([-12.065, -77.038], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap'
+        }).addTo(map);
+
+        var markers = {};
+
+        function actualizarDatos() {
+            // 1. Obtener Unidades
+            fetch('/api/unidades')
+                .then(res => res.json())
+                .then(data => {
+                    var tbody = document.getElementById('tabla-estado');
+                    tbody.innerHTML = '';
+                    
+                    data.forEach(u => {
+                        // Actualizar tabla lateral
+                        var tr = document.createElement('tr');
+                        tr.innerHTML = `
+                            <td><span class="badge-unit">${u.unidad_id}</span></td>
+                            <td><strong>${u.km_hoy} km</strong></td>
+                            <td>${u.estado}</td>
+                        `;
+                        tbody.appendChild(tr);
+
+                        // Actualizar marcadores en mapa
+                        if (markers[u.unidad_id]) {
+                            markers[u.unidad_id].setLatLng([u.lat, u.lon]);
+                        } else {
+                            markers[u.unidad_id] = L.marker([u.lat, u.lon]).addTo(map)
+                                .bindPopup(`<b>${u.unidad_id}</b><br>Estado: ${u.estado}<br>Km Hoy: ${u.km_hoy} km`);
+                        }
+                    });
+                });
+
+            // 2. Obtener Historial
+            fetch('/api/reportes')
+                .then(res => res.json())
+                .then(data => {
+                    var tbody = document.getElementById('tabla-historial');
+                    if (data.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">No hay recorridos completados aún</td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = '';
+                    data.forEach(r => {
+                        var tr = document.createElement('tr');
+                        tr.innerHTML = `
+                            <td>${r.fecha || ''}</td>
+                            <td><span class="badge-unit">${r.unidad_id}</span></td>
+                            <td>${r.origen}</td>
+                            <td>${r.destino}</td>
+                            <td>${r.hora_salida}</td>
+                            <td>${r.hora_llegada}</td>
+                            <td><strong>${r.duracion_min}</strong></td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+                });
+        }
+
+        // Formulario registro manual
+        document.getElementById('form-gps').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var unidad = document.getElementById('select-unidad').value;
+            var coords = document.getElementById('select-punto').value.split(',');
+            
+            fetch(`/api/traccar?id=${unidad}&lat=${coords[0]}&lon=${coords[1]}`)
+                .then(r => r.json())
+                .then(() => actualizarDatos());
+        });
+function exportarAExcel() {
+            var tabla = document.querySelector("table");
+            if (!tabla) {
+                alert('No hay datos en la tabla para exportar.');
+                return;
+            }
+            var libro = XLSX.utils.table_to_book(tabla, { sheet: "Monitoreo Flota" });
+            XLSX.writeFile(libro, "Reporte_Monitoreo_GPS.xlsx");
+        }
+        // Actualización automática cada 3 segundos
+        setInterval(actualizarDatos, 3000);
+        actualizarDatos();
+    </script>
+</body>
+</html>
